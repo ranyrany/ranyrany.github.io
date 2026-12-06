@@ -2,6 +2,10 @@ const GITHUB_USERNAME = 'ranyrany';
 const HUB_REPO = `${GITHUB_USERNAME}.github.io`;
 const HUB_REPO_NAME = HUB_REPO.toLowerCase();
 const GH_CACHE_TTL_MS = 5 * 60 * 1000;
+const AUTH_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const PBKDF2_ITERATIONS = 200000;
+const MAX_UNLOCK_ATTEMPTS = 5;
+const LOCKOUT_MS = 30 * 1000;
 
 const DEFAULT_APPS = [
   {
@@ -76,8 +80,16 @@ const STORAGE_KEYS = {
   overrides: 'rany-hub-overrides',
   customApps: 'rany-hub-custom-apps',
   ghCache: 'rany-hub-gh-cache-v1',
-  ghToken: 'rany-hub-gh-token',
+  legacyPlainToken: 'rany-hub-gh-token',
+  encryptedVault: 'rany-hub-gh-vault-v1',
 };
+
+// Immediately wipe any legacy plaintext token from previous versions
+try {
+  localStorage.removeItem(STORAGE_KEYS.legacyPlainToken);
+} catch {
+  // ignore
+}
 
 const ACCENT_PALETTE = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0d9488'];
 
@@ -112,6 +124,16 @@ function loadNormalizedSet(key) {
   return new Set(Array.isArray(arr) ? arr.map(normalizeId) : []);
 }
 
+// Memory-only authenticated session (never written to disk in plaintext)
+const authSession = {
+  token: null,
+  login: null,
+  mode: null, // 'vault' | 'session'
+  lockTimer: null,
+  failedAttempts: 0,
+  lockedUntil: 0,
+};
+
 const state = {
   baseApps: [...DEFAULT_APPS],
   githubApps: [],
@@ -136,6 +158,7 @@ const els = {
   syncIcon: document.getElementById('syncIcon'),
   syncStatusText: document.getElementById('syncStatusText'),
   persistBtn: document.getElementById('persistBtn'),
+  persistLockIcon: document.getElementById('persistLockIcon'),
   unsavedDot: document.getElementById('unsavedDot'),
   appCountLabel: document.getElementById('appCountLabel'),
   restoreHiddenBtn: document.getElementById('restoreHiddenBtn'),
@@ -158,9 +181,27 @@ const els = {
   fieldRepo: document.getElementById('fieldRepo'),
   persistModal: document.getElementById('persistModal'),
   closePersistModalBtn: document.getElementById('closePersistModalBtn'),
-  ghTokenInput: document.getElementById('ghTokenInput'),
+  authStatusBadge: document.getElementById('authStatusBadge'),
+  authSetupView: document.getElementById('authSetupView'),
+  authSetupForm: document.getElementById('authSetupForm'),
+  setupTokenInput: document.getElementById('setupTokenInput'),
+  setupPassphraseGroup: document.getElementById('setupPassphraseGroup'),
+  setupPassInput: document.getElementById('setupPassInput'),
+  setupPassConfirmInput: document.getElementById('setupPassConfirmInput'),
+  setupAuthBtn: document.getElementById('setupAuthBtn'),
+  authUnlockView: document.getElementById('authUnlockView'),
+  authUnlockForm: document.getElementById('authUnlockForm'),
+  unlockPassInput: document.getElementById('unlockPassInput'),
+  unlockBtn: document.getElementById('unlockBtn'),
+  unlockErrorMsg: document.getElementById('unlockErrorMsg'),
+  resetVaultBtn: document.getElementById('resetVaultBtn'),
+  authUnlockedView: document.getElementById('authUnlockedView'),
+  unlockedUserLabel: document.getElementById('unlockedUserLabel'),
+  unlockedModeLabel: document.getElementById('unlockedModeLabel'),
+  lockSessionBtn: document.getElementById('lockSessionBtn'),
+  commitSummaryText: document.getElementById('commitSummaryText'),
   pushGithubBtn: document.getElementById('pushGithubBtn'),
-  clearTokenBtn: document.getElementById('clearTokenBtn'),
+  resetVaultUnlockedBtn: document.getElementById('resetVaultUnlockedBtn'),
   copyAppsJsonBtn: document.getElementById('copyAppsJsonBtn'),
   exportJsonBtn: document.getElementById('exportJsonBtn'),
   importJsonBtn: document.getElementById('importJsonBtn'),
@@ -174,7 +215,7 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2800);
+  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 3000);
 }
 
 function normalizeUrlInput(raw) {
@@ -184,6 +225,191 @@ function normalizeUrlInput(raw) {
   return `https://${trimmed}`;
 }
 
+// --- Web Crypto AES-256-GCM + PBKDF2 Encrypted Token Vault ---
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function deriveAesKey(passphrase, saltBytes) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function encryptTokenToVault(token, passphrase) {
+  if (!window.crypto?.subtle) {
+    throw new Error('이 브라우저는 암호화 기능(HTTPS Web Crypto)을 지원하지 않습니다.');
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveAesKey(passphrase, salt);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(token)
+  );
+  const vault = {
+    v: 1,
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    ct: bytesToBase64(new Uint8Array(ciphertext)),
+    createdAt: Date.now(),
+  };
+  localStorage.setItem(STORAGE_KEYS.encryptedVault, JSON.stringify(vault));
+}
+
+async function decryptTokenFromVault(passphrase) {
+  const vault = loadJson(STORAGE_KEYS.encryptedVault, null);
+  if (!vault || !vault.salt || !vault.iv || !vault.ct) {
+    throw new Error('저장된 암호화 보관함이 없습니다.');
+  }
+  const key = await deriveAesKey(passphrase, base64ToBytes(vault.salt));
+  try {
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64ToBytes(vault.iv) },
+      key,
+      base64ToBytes(vault.ct)
+    );
+    return new TextDecoder().decode(plainBuf);
+  } catch {
+    throw new Error('비밀번호가 일치하지 않습니다.');
+  }
+}
+
+function hasEncryptedVault() {
+  const vault = loadJson(STORAGE_KEYS.encryptedVault, null);
+  return Boolean(vault && vault.salt && vault.iv && vault.ct);
+}
+
+async function verifyGithubTokenOwnership(token) {
+  const res = await fetch('https://api.github.com/user', {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (res.status === 401) {
+    throw new Error('유효하지 않거나 만료된 GitHub 토큰입니다.');
+  }
+  if (!res.ok) {
+    throw new Error(`GitHub 인증 확인 실패 (HTTP ${res.status})`);
+  }
+
+  const user = await res.json();
+  if (!user || !user.login) {
+    throw new Error('GitHub 계정 정보를 확인할 수 없습니다.');
+  }
+  if (user.login.toLowerCase() !== GITHUB_USERNAME.toLowerCase()) {
+    throw new Error(
+      `권한 없는 계정(@${user.login})입니다. @${GITHUB_USERNAME} 본인 계정의 토큰만 사용할 수 있습니다.`
+    );
+  }
+
+  return user.login;
+}
+
+function setUnlockedSession(token, login, mode) {
+  authSession.token = token;
+  authSession.login = login;
+  authSession.mode = mode;
+  authSession.failedAttempts = 0;
+  authSession.lockedUntil = 0;
+  resetAutoLockTimer();
+  updateHeaderLockIndicator();
+  renderPersistModalState();
+}
+
+function resetAutoLockTimer() {
+  if (authSession.lockTimer) clearTimeout(authSession.lockTimer);
+  if (!authSession.token) return;
+  authSession.lockTimer = setTimeout(() => {
+    lockAuthSession(true);
+  }, AUTH_IDLE_TIMEOUT_MS);
+}
+
+function lockAuthSession(isAuto = false) {
+  authSession.token = null;
+  authSession.login = null;
+  authSession.mode = null;
+  if (authSession.lockTimer) {
+    clearTimeout(authSession.lockTimer);
+    authSession.lockTimer = null;
+  }
+  updateHeaderLockIndicator();
+  renderPersistModalState();
+  if (isAuto) {
+    showToast('보안을 위해 10분 경과로 GitHub 인증이 자동 잠금되었습니다.');
+  }
+}
+
+function updateHeaderLockIndicator() {
+  const unlocked = Boolean(authSession.token);
+  els.persistLockIcon.innerHTML = unlocked
+    ? '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path>'
+    : '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path>';
+  els.persistBtn.classList.toggle('btn-unlocked', unlocked);
+}
+
+function renderPersistModalState() {
+  const unlocked = Boolean(authSession.token);
+  const vaultExists = hasEncryptedVault();
+
+  els.authSetupView.classList.add('hidden');
+  els.authUnlockView.classList.add('hidden');
+  els.authUnlockedView.classList.add('hidden');
+  els.unlockErrorMsg.classList.add('hidden');
+
+  if (unlocked) {
+    els.authStatusBadge.textContent = `🔓 인증됨 (@${authSession.login})`;
+    els.authStatusBadge.className = 'auth-badge auth-unlocked';
+    els.authUnlockedView.classList.remove('hidden');
+    els.unlockedUserLabel.textContent = `@${authSession.login} 본인 인증 완료`;
+    els.unlockedModeLabel.textContent =
+      authSession.mode === 'vault'
+        ? '암호화 보관함 잠금 해제됨 · 10분 후 자동 잠금'
+        : '일회용 세션 인증됨 · 탭을 닫거나 10분 경과 시 자동 잠금';
+    const totalCount = getAllApps().length;
+    els.commitSummaryText.textContent = `현재 총 ${totalCount}개 앱을 main 브랜치 apps.json에 안전하게 저장합니다.`;
+    els.resetVaultUnlockedBtn.classList.toggle('hidden', !vaultExists);
+  } else if (vaultExists) {
+    els.authStatusBadge.textContent = '🔒 잠금됨 (인증 필요)';
+    els.authStatusBadge.className = 'auth-badge auth-locked';
+    els.authUnlockView.classList.remove('hidden');
+  } else {
+    els.authStatusBadge.textContent = '🔒 인증 필요';
+    els.authStatusBadge.className = 'auth-badge auth-locked';
+    els.authSetupView.classList.remove('hidden');
+  }
+}
+
+// --- Theme & App Discovery ---
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   localStorage.setItem(STORAGE_KEYS.theme, theme);
@@ -277,9 +503,7 @@ async function syncGithubRepos(force = false) {
       `https://api.github.com/users/${GITHUB_USERNAME}/repos?sort=pushed&per_page=100`,
       { headers: { Accept: 'application/vnd.github+json' } }
     );
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const repos = await res.json();
     if (!Array.isArray(repos)) throw new Error('Invalid response');
@@ -331,12 +555,10 @@ function hasLocalEdits() {
 function getAllApps() {
   const byId = new Map();
 
-  // 1. Curated metadata from apps.json / DEFAULT_APPS
   for (const app of state.baseApps) {
     byId.set(normalizeId(app.id), { ...app, isCustom: false, autoDiscovered: false });
   }
 
-  // 2. Auto-discovered GitHub Pages repos
   for (const ghApp of state.githubApps) {
     const key = normalizeId(ghApp.id);
     if (byId.has(key)) {
@@ -351,7 +573,6 @@ function getAllApps() {
     }
   }
 
-  // 3. Apply case-insensitive local overrides & filter hidden apps
   const merged = [];
   for (const [key, app] of byId.entries()) {
     if (state.hiddenIds.has(key)) continue;
@@ -359,7 +580,6 @@ function getAllApps() {
     merged.push(override ? { ...app, ...override } : app);
   }
 
-  // 4. Add custom shortcuts (skip if already promoted into apps.json)
   for (const custom of state.customApps) {
     if (byId.has(normalizeId(custom.id))) continue;
     merged.push({ ...custom, isCustom: true, autoDiscovered: false });
@@ -565,60 +785,64 @@ function closeModal() {
 }
 
 function openPersistModal() {
-  const savedToken = localStorage.getItem(STORAGE_KEYS.ghToken) || '';
-  els.ghTokenInput.value = savedToken;
-  els.clearTokenBtn.classList.toggle('hidden', !savedToken);
+  els.setupTokenInput.value = '';
+  els.setupPassInput.value = '';
+  els.setupPassConfirmInput.value = '';
+  els.unlockPassInput.value = '';
+  renderPersistModalState();
   els.persistModal.classList.remove('hidden');
+
+  if (!authSession.token && hasEncryptedVault()) {
+    els.unlockPassInput.focus();
+  } else if (!authSession.token) {
+    els.setupTokenInput.focus();
+  }
 }
 
 function closePersistModal() {
   els.persistModal.classList.add('hidden');
+  els.setupTokenInput.value = '';
+  els.setupPassInput.value = '';
+  els.setupPassConfirmInput.value = '';
+  els.unlockPassInput.value = '';
 }
 
 function encodeUtf8ToBase64(str) {
-  const bytes = new TextEncoder().encode(str);
-  let binary = '';
-  for (const b of bytes) {
-    binary += String.fromCharCode(b);
-  }
-  return btoa(binary);
+  return bytesToBase64(new TextEncoder().encode(str));
 }
 
 async function pushAppsJsonToGithub() {
-  const token = els.ghTokenInput.value.trim();
-  if (!token) {
-    showToast('GitHub Personal Access Token을 입력해 주세요.');
-    els.ghTokenInput.focus();
+  // Hard guard: strictly require active authenticated session
+  if (!authSession.token || !authSession.login) {
+    showToast('먼저 본인 인증을 완료해 주세요.');
+    renderPersistModalState();
     return;
   }
 
-  localStorage.setItem(STORAGE_KEYS.ghToken, token);
-  els.clearTokenBtn.classList.remove('hidden');
-
   const originalText = els.pushGithubBtn.textContent;
   els.pushGithubBtn.disabled = true;
-  els.pushGithubBtn.textContent = '저장 중...';
+  els.pushGithubBtn.textContent = 'GitHub 저장 중...';
 
   const apiUrl = `https://api.github.com/repos/${GITHUB_USERNAME}/${HUB_REPO}/contents/apps.json`;
   const headers = {
     Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
+    Authorization: `Bearer ${authSession.token}`,
     'Content-Type': 'application/json',
   };
 
   try {
-    // 1. Fetch current SHA of apps.json
     let sha = undefined;
     const getRes = await fetch(apiUrl, { headers });
     if (getRes.ok) {
       const existing = await getRes.json();
       sha = existing.sha;
+    } else if (getRes.status === 401 || getRes.status === 403) {
+      throw new Error('토큰 권한이 부족하거나 만료되었습니다. (Contents: Read & Write 권한 확인)');
     } else if (getRes.status !== 404) {
       const errBody = await getRes.json().catch(() => ({}));
-      throw new Error(errBody.message || `GitHub 인증 오류 (HTTP ${getRes.status})`);
+      throw new Error(errBody.message || `GitHub 오류 (HTTP ${getRes.status})`);
     }
 
-    // 2. Commit updated apps.json directly to main
     const jsonContent = `${buildPersistableAppsJson()}\n`;
     const putRes = await fetch(apiUrl, {
       method: 'PUT',
@@ -636,16 +860,16 @@ async function pushAppsJsonToGithub() {
       throw new Error(errBody.message || `저장 실패 (HTTP ${putRes.status})`);
     }
 
-    // 3. Promote saved list into baseApps & clear temporary local overrides
     state.baseApps = JSON.parse(jsonContent);
     state.overrides = {};
     state.customApps = [];
     localStorage.setItem(STORAGE_KEYS.overrides, '{}');
     localStorage.setItem(STORAGE_KEYS.customApps, '[]');
 
+    resetAutoLockTimer();
     render();
     closePersistModal();
-    showToast('GitHub apps.json에 영구 저장 완료! 약 30초 뒤 모든 기기에 반영됩니다.');
+    showToast('인증된 계정으로 GitHub apps.json에 영구 저장 완료! 약 30초 뒤 모든 기기에 반영됩니다.');
   } catch (err) {
     showToast(`GitHub 저장 실패: ${err.message}`);
   } finally {
@@ -654,7 +878,124 @@ async function pushAppsJsonToGithub() {
   }
 }
 
-// Event bindings
+// --- Auth Form Handlers ---
+document.querySelectorAll('input[name="tokenStorageMode"]').forEach((radio) => {
+  radio.addEventListener('change', (e) => {
+    const isVault = e.target.value === 'vault';
+    els.setupPassphraseGroup.classList.toggle('hidden', !isVault);
+    els.setupPassInput.required = isVault;
+    els.setupPassConfirmInput.required = isVault;
+  });
+});
+
+els.authSetupForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const token = els.setupTokenInput.value.trim();
+  const mode = document.querySelector('input[name="tokenStorageMode"]:checked')?.value || 'vault';
+
+  if (!token) {
+    showToast('GitHub 토큰을 입력해 주세요.');
+    return;
+  }
+
+  if (mode === 'vault') {
+    const pass = els.setupPassInput.value;
+    const confirm = els.setupPassConfirmInput.value;
+    if (pass.length < 4) {
+      showToast('잠금 비밀번호는 4자 이상 입력해 주세요.');
+      return;
+    }
+    if (pass !== confirm) {
+      showToast('비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+  }
+
+  const origLabel = els.setupAuthBtn.textContent;
+  els.setupAuthBtn.disabled = true;
+  els.setupAuthBtn.textContent = '계정 확인 중...';
+
+  try {
+    const login = await verifyGithubTokenOwnership(token);
+    if (mode === 'vault') {
+      await encryptTokenToVault(token, els.setupPassInput.value);
+      showToast(`@${login} 인증 및 AES-256 암호화 보관 완료!`);
+    } else {
+      showToast(`@${login} 일회용 세션 인증 완료!`);
+    }
+
+    els.setupTokenInput.value = '';
+    els.setupPassInput.value = '';
+    els.setupPassConfirmInput.value = '';
+    setUnlockedSession(token, login, mode);
+  } catch (err) {
+    showToast(`인증 실패: ${err.message}`);
+  } finally {
+    els.setupAuthBtn.disabled = false;
+    els.setupAuthBtn.textContent = origLabel;
+  }
+});
+
+els.authUnlockForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const now = Date.now();
+  if (now < authSession.lockedUntil) {
+    const remain = Math.ceil((authSession.lockedUntil - now) / 1000);
+    els.unlockErrorMsg.textContent = `오입력 횟수 초과로 ${remain}초 후에 다시 시도할 수 있습니다.`;
+    els.unlockErrorMsg.classList.remove('hidden');
+    return;
+  }
+
+  const pass = els.unlockPassInput.value;
+  if (!pass) return;
+
+  const origLabel = els.unlockBtn.textContent;
+  els.unlockBtn.disabled = true;
+  els.unlockBtn.textContent = '확인 중...';
+  els.unlockErrorMsg.classList.add('hidden');
+
+  try {
+    const decryptedToken = await decryptTokenFromVault(pass);
+    const login = await verifyGithubTokenOwnership(decryptedToken);
+    els.unlockPassInput.value = '';
+    setUnlockedSession(decryptedToken, login, 'vault');
+    showToast(`@${login} 인증 성공! 이제 GitHub에 저장할 수 있습니다.`);
+  } catch (err) {
+    authSession.failedAttempts += 1;
+    if (authSession.failedAttempts >= MAX_UNLOCK_ATTEMPTS) {
+      authSession.lockedUntil = Date.now() + LOCKOUT_MS;
+      authSession.failedAttempts = 0;
+      els.unlockErrorMsg.textContent = '비밀번호를 5회 틀려 30초간 잠금되었습니다.';
+    } else {
+      els.unlockErrorMsg.textContent = `${err.message} (${authSession.failedAttempts}/${MAX_UNLOCK_ATTEMPTS})`;
+    }
+    els.unlockErrorMsg.classList.remove('hidden');
+  } finally {
+    els.unlockBtn.disabled = false;
+    els.unlockBtn.textContent = origLabel;
+  }
+});
+
+function handleResetVault() {
+  localStorage.removeItem(STORAGE_KEYS.encryptedVault);
+  localStorage.removeItem(STORAGE_KEYS.legacyPlainToken);
+  lockAuthSession(false);
+  showToast('암호화 보관함을 삭제했습니다. 새 토큰으로 다시 인증해 주세요.');
+}
+
+els.resetVaultBtn.addEventListener('click', handleResetVault);
+els.resetVaultUnlockedBtn.addEventListener('click', handleResetVault);
+els.lockSessionBtn.addEventListener('click', () => {
+  lockAuthSession(false);
+  showToast('GitHub 인증을 즉시 잠갔습니다.');
+});
+
+// Clear memory token automatically when closing page
+window.addEventListener('beforeunload', () => {
+  authSession.token = null;
+});
+
+// --- General Event Bindings ---
 els.openNewTabToggle.checked = state.openNewTab;
 els.openNewTabToggle.addEventListener('change', (e) => {
   state.openNewTab = e.target.checked;
@@ -681,19 +1022,12 @@ els.pushGithubBtn.addEventListener('click', () => {
   void pushAppsJsonToGithub();
 });
 
-els.clearTokenBtn.addEventListener('click', () => {
-  localStorage.removeItem(STORAGE_KEYS.ghToken);
-  els.ghTokenInput.value = '';
-  els.clearTokenBtn.classList.add('hidden');
-  showToast('브라우저에 저장된 토큰을 삭제했습니다.');
-});
-
 els.copyAppsJsonBtn.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(`${buildPersistableAppsJson()}\n`);
-    showToast('apps.json 내용을 복사했습니다! GitHub 편집 화면에 붙여넣기 하세요.');
+    showToast('apps.json 내용을 복사했습니다! GitHub 웹 편집 화면에 붙여넣기 하세요.');
   } catch {
-    showToast('복사에 실패했습니다. 백업 파일 다운로드를 이용해 주세요.');
+    showToast('복사에 실패했습니다. 백업 저장을 이용해 주세요.');
   }
 });
 
@@ -818,7 +1152,7 @@ els.deleteAppBtn.addEventListener('click', () => {
   } else {
     state.hiddenIds.add(key);
     localStorage.setItem(STORAGE_KEYS.hidden, JSON.stringify([...state.hiddenIds]));
-    showToast('허브에서 숨겼습니다. 영구 반영하려면 상단 [GitHub 저장]을 눌러주세요.');
+    showToast('허브에서 숨겼습니다. 영구 반영하려면 상단 [GitHub 저장]에서 인증 후 저장하세요.');
   }
 
   state.pinnedIds.delete(key);
@@ -857,7 +1191,7 @@ els.appForm.addEventListener('submit', (e) => {
       );
       localStorage.setItem(STORAGE_KEYS.customApps, JSON.stringify(state.customApps));
     }
-    showToast('수정 완료! 다른 기기에도 반영하려면 상단 [GitHub 저장]을 눌러주세요.');
+    showToast('수정 완료! 영구 반영하려면 상단 [GitHub 저장]에서 인증 후 저장하세요.');
   } else {
     const newApp = {
       id: `custom-${Date.now()}`,
@@ -867,7 +1201,7 @@ els.appForm.addEventListener('submit', (e) => {
     };
     state.customApps.push(newApp);
     localStorage.setItem(STORAGE_KEYS.customApps, JSON.stringify(state.customApps));
-    showToast('추가 완료! 영구 저장하려면 상단 [GitHub 저장]을 눌러주세요.');
+    showToast('추가 완료! 영구 저장하려면 상단 [GitHub 저장]에서 인증 후 저장하세요.');
   }
 
   closeModal();
@@ -892,6 +1226,7 @@ window.addEventListener('keydown', (e) => {
 
 // Init
 applyTheme(localStorage.getItem(STORAGE_KEYS.theme) === 'dark' ? 'dark' : 'light');
+updateHeaderLockIndicator();
 
 fetch(`./apps.json?t=${Date.now()}`)
   .then((res) => (res.ok ? res.json() : null))

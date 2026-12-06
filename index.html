@@ -52,11 +52,10 @@
             <span>새 탭</span>
           </label>
 
-          <button type="button" class="btn" id="persistBtn" title="수정·추가한 바로가기를 GitHub apps.json에 영구 저장하거나 백업합니다">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-              <polyline points="17 21 17 13 7 13 7 21"></polyline>
-              <polyline points="7 3 7 8 15 8"></polyline>
+          <button type="button" class="btn" id="persistBtn" title="본인 인증 후 GitHub apps.json에 영구 저장하거나 백업합니다">
+            <svg id="persistLockIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
             </svg>
             <span>GitHub 저장</span>
             <span class="unsaved-dot hidden" id="unsavedDot" title="GitHub에 아직 반영되지 않은 로컬 수정사항이 있습니다"></span>
@@ -106,7 +105,7 @@
           <button type="button" class="link-btn hidden" id="restoreHiddenBtn">숨긴 앱 복원</button>
         </div>
         <div class="footer-right">
-          <span>수정·추가 후 상단 <strong>GitHub 저장</strong>을 누르면 모든 기기에 영구 반영됩니다</span>
+          <span>수정·추가 후 상단 <strong>GitHub 저장</strong>에서 본인 인증을 거쳐 영구 반영하세요</span>
         </div>
       </footer>
     </div>
@@ -182,11 +181,14 @@
       </div>
     </div>
 
-    <!-- GitHub Permanent Save & Backup Modal -->
+    <!-- Secure GitHub Auth & Permanent Save Modal -->
     <div class="modal-backdrop hidden" id="persistModal" role="dialog" aria-modal="true" aria-labelledby="persistModalTitle">
       <div class="modal-card modal-wide">
         <div class="modal-header">
-          <h2 id="persistModalTitle">GitHub 영구 저장 · 백업</h2>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <h2 id="persistModalTitle">GitHub 보안 저장 · 백업</h2>
+            <span class="auth-badge auth-locked" id="authStatusBadge">🔒 인증 필요</span>
+          </div>
           <button type="button" class="icon-btn" id="closePersistModalBtn" aria-label="닫기">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M18 6 6 18"></path>
@@ -195,32 +197,107 @@
           </button>
         </div>
 
-        <div class="persist-section">
-          <h3>방법 1. GitHub 토큰으로 1클릭 자동 커밋 (가장 편함)</h3>
+        <!-- View A: First-time Token Setup -->
+        <div id="authSetupView" class="persist-section hidden">
+          <h3>🔐 GitHub 본인 인증 등록</h3>
           <p class="persist-desc">
-            GitHub Personal Access Token(<code>ranyrany.github.io</code> 저장소 <strong>Contents: Read &amp; Write</strong> 권한)을 한 번만 입력해 두면, 버튼 하나로 <code>apps.json</code>이 영구 저장되어 PC·모바일 어디서든 똑같이 유지됩니다.
+            평문 토큰은 브라우저에 절대 저장하지 않습니다. <code>ranyrany.github.io</code> 저장소 전용 토큰(<strong>Contents: Read &amp; Write</strong>)을 입력하고 잠금 방식을 선택하세요.
           </p>
-          <div class="token-row">
-            <input type="password" id="ghTokenInput" placeholder="github_pat_... 또는 ghp_..." autocomplete="off" />
-            <button type="button" class="btn btn-primary" id="pushGithubBtn">GitHub에 바로 저장</button>
-          </div>
+
+          <form id="authSetupForm" class="auth-form">
+            <label class="field">
+              <span>GitHub Fine-grained Token *</span>
+              <input type="password" id="setupTokenInput" required placeholder="github_pat_..." autocomplete="off" />
+            </label>
+
+            <div class="storage-mode-box">
+              <label class="radio-option">
+                <input type="radio" name="tokenStorageMode" value="vault" checked />
+                <div>
+                  <strong>비밀번호로 AES-256 암호화 보관 (추천)</strong>
+                  <span>다음부터는 비밀번호 인증만으로 안전하게 저장합니다.</span>
+                </div>
+              </label>
+              <label class="radio-option">
+                <input type="radio" name="tokenStorageMode" value="session" />
+                <div>
+                  <strong>이번 탭에서만 일회용 인증 (저장 안 함)</strong>
+                  <span>탭을 닫으면 인증 정보가 즉시 완전히 삭제됩니다.</span>
+                </div>
+              </label>
+            </div>
+
+            <div id="setupPassphraseGroup" class="field-row-equal">
+              <label class="field">
+                <span>잠금 비밀번호 (4자 이상) *</span>
+                <input type="password" id="setupPassInput" minlength="4" placeholder="인증용 비밀번호" autocomplete="new-password" />
+              </label>
+              <label class="field">
+                <span>비밀번호 확인 *</span>
+                <input type="password" id="setupPassConfirmInput" minlength="4" placeholder="한 번 더 입력" autocomplete="new-password" />
+              </label>
+            </div>
+
+            <div class="auth-footer-row">
+              <a class="token-help-link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">
+                Fine-grained 토큰 발급 ↗
+              </a>
+              <button type="submit" class="btn btn-primary" id="setupAuthBtn">본인 확인 및 인증</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- View B: Locked Encrypted Vault (Passphrase Unlock) -->
+        <div id="authUnlockView" class="persist-section hidden">
+          <h3>🔑 암호화 보관함 잠금 해제</h3>
+          <p class="persist-desc">
+            토큰이 <strong>AES-256-GCM</strong>으로 암호화되어 안전하게 잠겨 있습니다. 설정한 비밀번호로 인증해야 GitHub 저장이 활성화됩니다.
+          </p>
+
+          <form id="authUnlockForm" class="auth-form">
+            <div class="token-row">
+              <input type="password" id="unlockPassInput" required placeholder="잠금 비밀번호 입력..." autocomplete="current-password" />
+              <button type="submit" class="btn btn-primary" id="unlockBtn">인증 해제</button>
+            </div>
+            <p class="auth-error-msg hidden" id="unlockErrorMsg"></p>
+          </form>
+
           <div class="token-meta">
-            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">
-              토큰 발급 페이지 열기 ↗
-            </a>
-            <button type="button" class="link-btn hidden" id="clearTokenBtn">저장된 토큰 지우기</button>
+            <span class="persist-desc">10분 미사용 또는 탭 종료 시 자동 잠금됩니다.</span>
+            <button type="button" class="link-btn danger-link" id="resetVaultBtn">보관함 초기화(토큰 재등록)</button>
+          </div>
+        </div>
+
+        <!-- View C: Authenticated & Ready to Save -->
+        <div id="authUnlockedView" class="persist-section hidden">
+          <div class="unlocked-banner">
+            <div>
+              <strong id="unlockedUserLabel">@ranyrany 본인 인증 완료</strong>
+              <p id="unlockedModeLabel" class="persist-desc">10분 후 자동 잠금됩니다. 지금 GitHub에 영구 저장할 수 있습니다.</p>
+            </div>
+            <button type="button" class="btn" id="lockSessionBtn">🔒 즉시 잠금</button>
+          </div>
+
+          <div class="commit-box">
+            <span id="commitSummaryText" class="persist-desc">현재 목록을 main 브랜치 apps.json에 저장합니다.</span>
+            <button type="button" class="btn btn-primary" id="pushGithubBtn">GitHub에 영구 저장</button>
+          </div>
+
+          <div class="token-meta">
+            <span class="persist-desc">저장 후 약 30초 뒤 모든 PC·모바일에 반영됩니다.</span>
+            <button type="button" class="link-btn danger-link hidden" id="resetVaultUnlockedBtn">암호화 보관함 삭제</button>
           </div>
         </div>
 
         <div class="persist-divider"></div>
 
         <div class="persist-section">
-          <h3>방법 2. 토큰 없이 복사해서 붙여넣기</h3>
+          <h3>대안: 수동 복사 · 파일 백업</h3>
           <p class="persist-desc">
-            아래 버튼으로 최신 <code>apps.json</code> 내용을 복사한 뒤 GitHub 편집 화면에 붙여넣고 <strong>Commit changes</strong>를 누르면 모든 기기에 영구 반영됩니다.
+            토큰을 쓰지 않으려면 JSON을 복사해 GitHub 웹에서 직접 커밋하거나 파일로 백업할 수 있습니다.
           </p>
           <div class="persist-actions">
-            <button type="button" class="btn" id="copyAppsJsonBtn">apps.json 내용 복사</button>
+            <button type="button" class="btn" id="copyAppsJsonBtn">apps.json 복사</button>
             <a
               class="btn"
               href="https://github.com/ranyrany/ranyrany.github.io/edit/main/apps.json"
@@ -228,18 +305,10 @@
               rel="noreferrer"
               style="text-decoration: none;"
             >
-              GitHub 편집 화면 열기 ↗
+              GitHub 웹 편집 ↗
             </a>
-          </div>
-        </div>
-
-        <div class="persist-divider"></div>
-
-        <div class="persist-section">
-          <h3>방법 3. 파일 백업 / 복원</h3>
-          <div class="persist-actions">
-            <button type="button" class="btn" id="exportJsonBtn">백업 파일 다운로드 (.json)</button>
-            <button type="button" class="btn" id="importJsonBtn">백업 파일 불러오기</button>
+            <button type="button" class="btn" id="exportJsonBtn">백업 저장</button>
+            <button type="button" class="btn" id="importJsonBtn">백업 복원</button>
             <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
           </div>
         </div>

@@ -806,3 +806,153 @@ body {
   background: var(--border);
   margin: 14px 0;
 }
+
+/* Auth Vault & Security UI */
+.btn-unlocked {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #059669;
+}
+
+[data-theme='dark'] .btn-unlocked {
+  color: #34d399;
+}
+
+.auth-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.auth-locked {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+[data-theme='dark'] .auth-locked {
+  color: #fbbf24;
+}
+
+.auth-unlocked {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+[data-theme='dark'] .auth-unlocked {
+  color: #34d399;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.storage-mode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.radio-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--subtle);
+  cursor: pointer;
+}
+
+.radio-option input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.radio-option strong {
+  display: block;
+  font-size: 0.81rem;
+  color: var(--text);
+}
+
+.radio-option span {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.field-row-equal {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.auth-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.token-help-link {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.token-help-link:hover {
+  text-decoration: underline;
+}
+
+.auth-error-msg {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.danger-link {
+  color: var(--danger) !important;
+}
+
+.unlocked-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.unlocked-banner strong {
+  display: block;
+  font-size: 0.88rem;
+  color: #059669;
+}
+
+[data-theme='dark'] .unlocked-banner strong {
+  color: #34d399;
+}
+
+.commit-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+}
+
+@media (max-width: 520px) {
+  .field-row-equal {
+    grid-template-columns: 1fr;
+  }
+}
