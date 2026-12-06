@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta name="description" content="Rany의 웹앱 바로가기 허브 — GitHub Pages 앱 자동 연동 런처" />
+    <title>Rany's App Hub — 나만의 웹앱 모음</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="bg-orb bg-orb-1" aria-hidden="true"></div>
+    <div class="bg-orb bg-orb-2" aria-hidden="true"></div>
+
+    <div class="page-wrap">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.8"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.8"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1.8"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.8"></rect>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Rany's App Hub</h1>
+            <p class="brand-sub">GitHub Pages 앱 자동 동기화 런처</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" class="sync-pill" id="syncBtn" title="GitHub 저장소에서 새 앱 즉시 불러오기">
+            <svg id="syncIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
+              <path d="M21 3v5h-5"></path>
+            </svg>
+            <span id="syncStatusText">자동 동기화</span>
+          </button>
+
+          <label class="toggle-pill" title="카드를 클릭할 때 새 탭으로 열기">
+            <input type="checkbox" id="openNewTabToggle" checked />
+            <span>새 탭</span>
+          </label>
+
+          <button type="button" class="btn btn-primary" id="addAppBtn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14"></path>
+              <path d="M5 12h14"></path>
+            </svg>
+            <span>직접 추가</span>
+          </button>
+
+          <button type="button" class="icon-btn" id="themeToggleBtn" title="다크/라이트 모드 전환" aria-label="테마 전환">
+            <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="controls-bar">
+        <div class="search-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input type="text" id="searchInput" placeholder="앱 이름이나 기능으로 검색... (단축키 /)" autocomplete="off" />
+        </div>
+
+        <div class="filter-pills" id="categoryFilters" role="tablist" aria-label="카테고리 필터"></div>
+      </section>
+
+      <main>
+        <div class="apps-grid" id="appsGrid"></div>
+        <div class="empty-state hidden" id="emptyState">
+          <p>조건에 맞는 앱이 없습니다.</p>
+          <button type="button" class="btn" id="resetFilterBtn">필터 초기화</button>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <div class="footer-left">
+          <span id="appCountLabel">총 5개 앱</span>
+          <span>·</span>
+          <a href="https://github.com/ranyrany" target="_blank" rel="noreferrer">github.com/ranyrany</a>
+          <button type="button" class="link-btn hidden" id="restoreHiddenBtn">숨긴 앱 복원</button>
+        </div>
+        <div class="footer-right">
+          <span>새 저장소에 GitHub Pages를 켜면 자동으로 카드가 추가됩니다</span>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Add / Edit App Modal -->
+    <div class="modal-backdrop hidden" id="appModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="modalTitle">새 바로가기 추가</h2>
+          <button type="button" class="icon-btn" id="closeModalBtn" aria-label="닫기">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
+
+        <form id="appForm" class="modal-form">
+          <input type="hidden" id="editingAppId" />
+          <input type="hidden" id="editingIsCustom" />
+
+          <label class="field">
+            <span>앱 이름 *</span>
+            <input type="text" id="fieldName" required placeholder="예: 스마트 계산기" />
+          </label>
+
+          <label class="field">
+            <span>바로가기 주소 (URL) *</span>
+            <input type="url" id="fieldUrl" required placeholder="https://ranyrany.github.io/my-app/" />
+          </label>
+
+          <label class="field">
+            <span>짧은 설명</span>
+            <input type="text" id="fieldDesc" placeholder="어떤 기능을 하는 앱인지 한 줄로 입력" />
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span>카테고리</span>
+              <select id="fieldCategory">
+                <option value="문서·PDF">문서·PDF</option>
+                <option value="이미지">이미지</option>
+                <option value="유틸리티">유틸리티</option>
+                <option value="자동감지">자동감지</option>
+                <option value="기타">기타</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>아이콘 (이모지)</span>
+              <input type="text" id="fieldEmoji" maxlength="4" value="🚀" />
+            </label>
+          </div>
+
+          <label class="field">
+            <span>GitHub 저장소 주소 (선택)</span>
+            <input type="url" id="fieldRepo" placeholder="https://github.com/ranyrany/..." />
+          </label>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-danger hidden" id="deleteAppBtn">삭제</button>
+            <div class="modal-footer-right">
+              <button type="button" class="btn" id="cancelModalBtn">취소</button>
+              <button type="submit" class="btn btn-primary">저장</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

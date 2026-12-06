@@ -1,0 +1,62 @@
+[
+  {
+    "id": "text-extractor-app",
+    "name": "TextLens",
+    "subtitle": "이미지 & PDF 텍스트 추출·번역",
+    "description": "이미지 OCR, 일반·스캔 PDF 텍스트 추출, 원하는 영역만 드래그 추출 및 바로 번역을 지원합니다.",
+    "url": "https://ranyrany.github.io/text-extractor-app/",
+    "repo": "https://github.com/ranyrany/text-extractor-app",
+    "category": "문서·PDF",
+    "emoji": "🔎",
+    "accent": "#4f46e5",
+    "tags": ["OCR", "PDF", "번역", "영역선택"]
+  },
+  {
+    "id": "pdf-image",
+    "name": "PDF ↔ 이미지",
+    "subtitle": "PDF·이미지 변환 도구",
+    "description": "PDF 문서를 이미지로 저장하거나 여러 이미지를 PDF 파일로 간편하게 변환합니다.",
+    "url": "https://ranyrany.github.io/pdf-image/",
+    "repo": "https://github.com/ranyrany/pdf-image",
+    "category": "문서·PDF",
+    "emoji": "📄",
+    "accent": "#e11d48",
+    "tags": ["PDF", "이미지변환"]
+  },
+  {
+    "id": "photo_Resizer",
+    "name": "Photo Resizer",
+    "subtitle": "사진 크기·해상도 조절",
+    "description": "사진의 가로·세로 크기와 파일 용량을 웹에서 빠르고 깔끔하게 조절합니다.",
+    "url": "https://ranyrany.github.io/photo_Resizer/",
+    "repo": "https://github.com/ranyrany/photo_Resizer",
+    "category": "이미지",
+    "emoji": "🖼️",
+    "accent": "#0284c7",
+    "tags": ["사진", "리사이즈", "이미지"]
+  },
+  {
+    "id": "EasyRemote",
+    "name": "EasyRemote",
+    "subtitle": "간편 원격 지원·연결",
+    "description": "원격 제어 및 연결 작업을 쉽고 빠르게 도와주는 유틸리티입니다.",
+    "url": "https://ranyrany.github.io/EasyRemote/",
+    "repo": "https://github.com/ranyrany/EasyRemote",
+    "category": "유틸리티",
+    "emoji": "🖥️",
+    "accent": "#059669",
+    "tags": ["원격", "유틸리티"]
+  },
+  {
+    "id": "maldonghaeng",
+    "name": "말동행",
+    "subtitle": "말동행 웹앱",
+    "description": "일상과 소통을 함께하는 말동행 서비스 바로가기입니다.",
+    "url": "https://ranyrany.github.io/maldonghaeng/",
+    "repo": "https://github.com/ranyrany/maldonghaeng",
+    "category": "유틸리티",
+    "emoji": "💬",
+    "accent": "#d97706",
+    "tags": ["소통", "웹앱"]
+  }
+]
