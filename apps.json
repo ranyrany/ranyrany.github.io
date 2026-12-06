@@ -9,7 +9,12 @@
     "category": "문서·PDF",
     "emoji": "🔎",
     "accent": "#4f46e5",
-    "tags": ["OCR", "PDF", "번역", "영역선택"]
+    "tags": [
+      "OCR",
+      "PDF",
+      "번역",
+      "영역선택"
+    ]
   },
   {
     "id": "pdf-image",
@@ -21,7 +26,10 @@
     "category": "문서·PDF",
     "emoji": "📄",
     "accent": "#e11d48",
-    "tags": ["PDF", "이미지변환"]
+    "tags": [
+      "PDF",
+      "이미지변환"
+    ]
   },
   {
     "id": "photo_Resizer",
@@ -33,7 +41,11 @@
     "category": "이미지",
     "emoji": "🖼️",
     "accent": "#0284c7",
-    "tags": ["사진", "리사이즈", "이미지"]
+    "tags": [
+      "사진",
+      "리사이즈",
+      "이미지"
+    ]
   },
   {
     "id": "EasyRemote",
@@ -45,18 +57,24 @@
     "category": "유틸리티",
     "emoji": "🖥️",
     "accent": "#059669",
-    "tags": ["원격", "유틸리티"]
+    "tags": [
+      "원격",
+      "유틸리티"
+    ]
   },
   {
     "id": "maldonghaeng",
     "name": "말동행",
     "subtitle": "말동행 웹앱",
-    "description": "일상과 소통을 함께하는 말동행 서비스 바로가기입니다.",
-    "url": "https://ranyrany.github.io/maldonghaeng/",
+    "description": "일상과 소통을 함께하는 말동행 서비스 바로가기입니다.(비밀모드)",
+    "url": "https://maldonghaeng-us.onrender.com/",
     "repo": "https://github.com/ranyrany/maldonghaeng",
     "category": "유틸리티",
     "emoji": "💬",
     "accent": "#d97706",
-    "tags": ["소통", "웹앱"]
+    "tags": [
+      "소통",
+      "웹앱"
+    ]
   }
 ]
