@@ -1,5 +1,6 @@
 const GITHUB_USERNAME = 'ranyrany';
-const HUB_REPO_NAME = `${GITHUB_USERNAME}.github.io`.toLowerCase();
+const HUB_REPO = `${GITHUB_USERNAME}.github.io`;
+const HUB_REPO_NAME = HUB_REPO.toLowerCase();
 const GH_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const DEFAULT_APPS = [
@@ -75,17 +76,49 @@ const STORAGE_KEYS = {
   overrides: 'rany-hub-overrides',
   customApps: 'rany-hub-custom-apps',
   ghCache: 'rany-hub-gh-cache-v1',
+  ghToken: 'rany-hub-gh-token',
 };
 
 const ACCENT_PALETTE = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0d9488'];
 
+function normalizeId(id) {
+  return String(id || '').trim().toLowerCase();
+}
+
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadNormalizedOverrides() {
+  const raw = loadJson(STORAGE_KEYS.overrides, {});
+  const normalized = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v === 'object') {
+        normalized[normalizeId(k)] = v;
+      }
+    }
+  }
+  return normalized;
+}
+
+function loadNormalizedSet(key) {
+  const arr = loadJson(key, []);
+  return new Set(Array.isArray(arr) ? arr.map(normalizeId) : []);
+}
+
 const state = {
   baseApps: [...DEFAULT_APPS],
   githubApps: [],
-  overrides: loadJson(STORAGE_KEYS.overrides, {}),
+  overrides: loadNormalizedOverrides(),
   customApps: loadJson(STORAGE_KEYS.customApps, []),
-  pinnedIds: new Set(loadJson(STORAGE_KEYS.pinned, [])),
-  hiddenIds: new Set(loadJson(STORAGE_KEYS.hidden, [])),
+  pinnedIds: loadNormalizedSet(STORAGE_KEYS.pinned),
+  hiddenIds: loadNormalizedSet(STORAGE_KEYS.hidden),
   category: '전체',
   search: '',
   openNewTab: localStorage.getItem(STORAGE_KEYS.newTab) !== 'false',
@@ -102,6 +135,8 @@ const els = {
   syncBtn: document.getElementById('syncBtn'),
   syncIcon: document.getElementById('syncIcon'),
   syncStatusText: document.getElementById('syncStatusText'),
+  persistBtn: document.getElementById('persistBtn'),
+  unsavedDot: document.getElementById('unsavedDot'),
   appCountLabel: document.getElementById('appCountLabel'),
   restoreHiddenBtn: document.getElementById('restoreHiddenBtn'),
   resetFilterBtn: document.getElementById('resetFilterBtn'),
@@ -115,30 +150,38 @@ const els = {
   editingAppId: document.getElementById('editingAppId'),
   editingIsCustom: document.getElementById('editingIsCustom'),
   fieldName: document.getElementById('fieldName'),
+  fieldSubtitle: document.getElementById('fieldSubtitle'),
   fieldUrl: document.getElementById('fieldUrl'),
   fieldDesc: document.getElementById('fieldDesc'),
   fieldCategory: document.getElementById('fieldCategory'),
   fieldEmoji: document.getElementById('fieldEmoji'),
   fieldRepo: document.getElementById('fieldRepo'),
+  persistModal: document.getElementById('persistModal'),
+  closePersistModalBtn: document.getElementById('closePersistModalBtn'),
+  ghTokenInput: document.getElementById('ghTokenInput'),
+  pushGithubBtn: document.getElementById('pushGithubBtn'),
+  clearTokenBtn: document.getElementById('clearTokenBtn'),
+  copyAppsJsonBtn: document.getElementById('copyAppsJsonBtn'),
+  exportJsonBtn: document.getElementById('exportJsonBtn'),
+  importJsonBtn: document.getElementById('importJsonBtn'),
+  importJsonInput: document.getElementById('importJsonInput'),
   toast: document.getElementById('toast'),
 };
 
 let toastTimer = null;
 
-function loadJson(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2600);
+  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2800);
+}
+
+function normalizeUrlInput(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
 }
 
 function applyTheme(theme) {
@@ -241,7 +284,6 @@ async function syncGithubRepos(force = false) {
     const repos = await res.json();
     if (!Array.isArray(repos)) throw new Error('Invalid response');
 
-    // Automatically include any public repo (excluding this hub repo itself) that has Pages or a live homepage
     const discovered = repos
       .filter((r) => {
         if (!r || !r.name) return false;
@@ -278,17 +320,25 @@ async function syncGithubRepos(force = false) {
   }
 }
 
+function hasLocalEdits() {
+  return (
+    Object.keys(state.overrides).length > 0 ||
+    state.customApps.length > 0 ||
+    state.hiddenIds.size > 0
+  );
+}
+
 function getAllApps() {
   const byId = new Map();
 
-  // 1. Start with curated metadata from apps.json / DEFAULT_APPS
+  // 1. Curated metadata from apps.json / DEFAULT_APPS
   for (const app of state.baseApps) {
-    byId.set(app.id.toLowerCase(), { ...app, isCustom: false, autoDiscovered: false });
+    byId.set(normalizeId(app.id), { ...app, isCustom: false, autoDiscovered: false });
   }
 
-  // 2. Merge auto-discovered GitHub Pages repos (preserving curated Korean metadata if already listed)
+  // 2. Auto-discovered GitHub Pages repos
   for (const ghApp of state.githubApps) {
-    const key = ghApp.id.toLowerCase();
+    const key = normalizeId(ghApp.id);
     if (byId.has(key)) {
       const existing = byId.get(key);
       byId.set(key, {
@@ -301,26 +351,41 @@ function getAllApps() {
     }
   }
 
-  // 3. Apply user local overrides & filter hidden apps
+  // 3. Apply case-insensitive local overrides & filter hidden apps
   const merged = [];
-  for (const app of byId.values()) {
-    if (state.hiddenIds.has(app.id)) continue;
-    merged.push({
-      ...app,
-      ...(state.overrides[app.id] || {}),
-    });
+  for (const [key, app] of byId.entries()) {
+    if (state.hiddenIds.has(key)) continue;
+    const override = state.overrides[key];
+    merged.push(override ? { ...app, ...override } : app);
   }
 
-  // 4. Add manual custom shortcuts
+  // 4. Add custom shortcuts (skip if already promoted into apps.json)
   for (const custom of state.customApps) {
+    if (byId.has(normalizeId(custom.id))) continue;
     merged.push({ ...custom, isCustom: true, autoDiscovered: false });
   }
 
   return merged.sort((a, b) => {
-    const aPinned = state.pinnedIds.has(a.id) ? 1 : 0;
-    const bPinned = state.pinnedIds.has(b.id) ? 1 : 0;
+    const aPinned = state.pinnedIds.has(normalizeId(a.id)) ? 1 : 0;
+    const bPinned = state.pinnedIds.has(normalizeId(b.id)) ? 1 : 0;
     return bPinned - aPinned;
   });
+}
+
+function buildPersistableAppsJson() {
+  const list = getAllApps().map((app) => ({
+    id: app.id,
+    name: app.name,
+    subtitle: app.subtitle || '',
+    description: app.description || '',
+    url: app.url,
+    repo: app.repo || '',
+    category: app.category || '유틸리티',
+    emoji: app.emoji || '🚀',
+    accent: app.accent || hashColor(app.id),
+    tags: Array.isArray(app.tags) ? app.tags : [],
+  }));
+  return JSON.stringify(list, null, 2);
 }
 
 function getShortHost(url) {
@@ -365,6 +430,7 @@ function render() {
   renderCategories(allApps);
   els.appCountLabel.textContent = `총 ${allApps.length}개 앱`;
   els.restoreHiddenBtn.classList.toggle('hidden', state.hiddenIds.size === 0);
+  els.unsavedDot.classList.toggle('hidden', !hasLocalEdits());
 
   const query = state.search.trim().toLowerCase();
   const visibleApps = allApps.filter((app) => {
@@ -396,15 +462,14 @@ function render() {
 
   els.grid.innerHTML = visibleApps
     .map((app) => {
-      const pinned = state.pinnedIds.has(app.id);
+      const key = normalizeId(app.id);
+      const pinned = state.pinnedIds.has(key);
       const accent = app.accent || '#4f46e5';
       const tagsHtml = (app.tags || [])
         .map((t) => `<span class="tag">#${escapeHtml(t)}</span>`)
         .join('');
 
-      const autoBadge = app.autoDiscovered
-        ? `<span class="auto-badge">자동추가</span>`
-        : '';
+      const autoBadge = app.autoDiscovered ? `<span class="auto-badge">자동추가</span>` : '';
 
       const repoHtml = app.repo
         ? `<a class="card-tool-btn" href="${escapeHtml(app.repo)}" target="_blank" rel="noreferrer" title="GitHub 저장소 열기" aria-label="GitHub 저장소">
@@ -473,6 +538,7 @@ function openModal(appToEdit = null) {
     els.editingAppId.value = appToEdit.id;
     els.editingIsCustom.value = appToEdit.isCustom ? 'true' : 'false';
     els.fieldName.value = appToEdit.name || '';
+    els.fieldSubtitle.value = appToEdit.subtitle || '';
     els.fieldUrl.value = appToEdit.url || '';
     els.fieldDesc.value = appToEdit.description || '';
     els.fieldCategory.value = appToEdit.category || '유틸리티';
@@ -486,6 +552,7 @@ function openModal(appToEdit = null) {
     els.editingIsCustom.value = 'true';
     els.appForm.reset();
     els.fieldEmoji.value = '🚀';
+    els.fieldCategory.value = '외부도구';
     els.deleteAppBtn.classList.add('hidden');
   }
 
@@ -495,6 +562,96 @@ function openModal(appToEdit = null) {
 
 function closeModal() {
   els.modal.classList.add('hidden');
+}
+
+function openPersistModal() {
+  const savedToken = localStorage.getItem(STORAGE_KEYS.ghToken) || '';
+  els.ghTokenInput.value = savedToken;
+  els.clearTokenBtn.classList.toggle('hidden', !savedToken);
+  els.persistModal.classList.remove('hidden');
+}
+
+function closePersistModal() {
+  els.persistModal.classList.add('hidden');
+}
+
+function encodeUtf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (const b of bytes) {
+    binary += String.fromCharCode(b);
+  }
+  return btoa(binary);
+}
+
+async function pushAppsJsonToGithub() {
+  const token = els.ghTokenInput.value.trim();
+  if (!token) {
+    showToast('GitHub Personal Access Token을 입력해 주세요.');
+    els.ghTokenInput.focus();
+    return;
+  }
+
+  localStorage.setItem(STORAGE_KEYS.ghToken, token);
+  els.clearTokenBtn.classList.remove('hidden');
+
+  const originalText = els.pushGithubBtn.textContent;
+  els.pushGithubBtn.disabled = true;
+  els.pushGithubBtn.textContent = '저장 중...';
+
+  const apiUrl = `https://api.github.com/repos/${GITHUB_USERNAME}/${HUB_REPO}/contents/apps.json`;
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    // 1. Fetch current SHA of apps.json
+    let sha = undefined;
+    const getRes = await fetch(apiUrl, { headers });
+    if (getRes.ok) {
+      const existing = await getRes.json();
+      sha = existing.sha;
+    } else if (getRes.status !== 404) {
+      const errBody = await getRes.json().catch(() => ({}));
+      throw new Error(errBody.message || `GitHub 인증 오류 (HTTP ${getRes.status})`);
+    }
+
+    // 2. Commit updated apps.json directly to main
+    const jsonContent = `${buildPersistableAppsJson()}\n`;
+    const putRes = await fetch(apiUrl, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        message: 'Update apps.json from Rany App Hub',
+        content: encodeUtf8ToBase64(jsonContent),
+        sha,
+        branch: 'main',
+      }),
+    });
+
+    if (!putRes.ok) {
+      const errBody = await putRes.json().catch(() => ({}));
+      throw new Error(errBody.message || `저장 실패 (HTTP ${putRes.status})`);
+    }
+
+    // 3. Promote saved list into baseApps & clear temporary local overrides
+    state.baseApps = JSON.parse(jsonContent);
+    state.overrides = {};
+    state.customApps = [];
+    localStorage.setItem(STORAGE_KEYS.overrides, '{}');
+    localStorage.setItem(STORAGE_KEYS.customApps, '[]');
+
+    render();
+    closePersistModal();
+    showToast('GitHub apps.json에 영구 저장 완료! 약 30초 뒤 모든 기기에 반영됩니다.');
+  } catch (err) {
+    showToast(`GitHub 저장 실패: ${err.message}`);
+  } finally {
+    els.pushGithubBtn.disabled = false;
+    els.pushGithubBtn.textContent = originalText;
+  }
 }
 
 // Event bindings
@@ -512,6 +669,83 @@ els.themeToggleBtn.addEventListener('click', () => {
 
 els.syncBtn.addEventListener('click', () => {
   void syncGithubRepos(true);
+});
+
+els.persistBtn.addEventListener('click', openPersistModal);
+els.closePersistModalBtn.addEventListener('click', closePersistModal);
+els.persistModal.addEventListener('click', (e) => {
+  if (e.target === els.persistModal) closePersistModal();
+});
+
+els.pushGithubBtn.addEventListener('click', () => {
+  void pushAppsJsonToGithub();
+});
+
+els.clearTokenBtn.addEventListener('click', () => {
+  localStorage.removeItem(STORAGE_KEYS.ghToken);
+  els.ghTokenInput.value = '';
+  els.clearTokenBtn.classList.add('hidden');
+  showToast('브라우저에 저장된 토큰을 삭제했습니다.');
+});
+
+els.copyAppsJsonBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(`${buildPersistableAppsJson()}\n`);
+    showToast('apps.json 내용을 복사했습니다! GitHub 편집 화면에 붙여넣기 하세요.');
+  } catch {
+    showToast('복사에 실패했습니다. 백업 파일 다운로드를 이용해 주세요.');
+  }
+});
+
+els.exportJsonBtn.addEventListener('click', () => {
+  const blob = new Blob([`${buildPersistableAppsJson()}\n`], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'apps.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('apps.json 백업 파일을 저장했습니다.');
+});
+
+els.importJsonBtn.addEventListener('click', () => els.importJsonInput.click());
+els.importJsonInput.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed)) throw new Error('배열 형식이 아닙니다.');
+
+    const baseKeySet = new Set(state.baseApps.map((a) => normalizeId(a.id)));
+    const nextOverrides = {};
+    const nextCustom = [];
+
+    for (const item of parsed) {
+      if (!item || !item.id || !item.name || !item.url) continue;
+      const key = normalizeId(item.id);
+      if (baseKeySet.has(key)) {
+        nextOverrides[key] = item;
+      } else {
+        nextCustom.push(item);
+      }
+    }
+
+    state.overrides = nextOverrides;
+    state.customApps = nextCustom;
+    localStorage.setItem(STORAGE_KEYS.overrides, JSON.stringify(state.overrides));
+    localStorage.setItem(STORAGE_KEYS.customApps, JSON.stringify(state.customApps));
+
+    render();
+    closePersistModal();
+    showToast(`백업 파일에서 ${parsed.length}개 앱 설정을 불러왔습니다.`);
+  } catch {
+    showToast('올바른 apps.json 백업 파일이 아닙니다.');
+  } finally {
+    e.target.value = '';
+  }
 });
 
 els.restoreHiddenBtn.addEventListener('click', () => {
@@ -545,19 +779,20 @@ els.grid.addEventListener('click', (e) => {
   if (!btn) return;
   const action = btn.getAttribute('data-action');
   const id = btn.getAttribute('data-id');
+  const key = normalizeId(id);
 
   if (action === 'pin') {
-    if (state.pinnedIds.has(id)) {
-      state.pinnedIds.delete(id);
+    if (state.pinnedIds.has(key)) {
+      state.pinnedIds.delete(key);
       showToast('즐겨찾기를 해제했습니다.');
     } else {
-      state.pinnedIds.add(id);
+      state.pinnedIds.add(key);
       showToast('상단에 고정했습니다.');
     }
     localStorage.setItem(STORAGE_KEYS.pinned, JSON.stringify([...state.pinnedIds]));
     render();
   } else if (action === 'edit') {
-    const target = getAllApps().find((a) => a.id === id);
+    const target = getAllApps().find((a) => normalizeId(a.id) === key);
     if (target) openModal(target);
   }
 });
@@ -572,20 +807,21 @@ els.modal.addEventListener('click', (e) => {
 
 els.deleteAppBtn.addEventListener('click', () => {
   const id = els.editingAppId.value;
+  const key = normalizeId(id);
   const isCustom = els.editingIsCustom.value === 'true';
   if (!id) return;
 
   if (isCustom) {
-    state.customApps = state.customApps.filter((a) => a.id !== id);
+    state.customApps = state.customApps.filter((a) => normalizeId(a.id) !== key);
     localStorage.setItem(STORAGE_KEYS.customApps, JSON.stringify(state.customApps));
     showToast('바로가기를 삭제했습니다.');
   } else {
-    state.hiddenIds.add(id);
+    state.hiddenIds.add(key);
     localStorage.setItem(STORAGE_KEYS.hidden, JSON.stringify([...state.hiddenIds]));
-    showToast('허브에서 숨겼습니다. 하단 [숨긴 앱 복원]으로 언제든 되돌릴 수 있어요.');
+    showToast('허브에서 숨겼습니다. 영구 반영하려면 상단 [GitHub 저장]을 눌러주세요.');
   }
 
-  state.pinnedIds.delete(id);
+  state.pinnedIds.delete(key);
   localStorage.setItem(STORAGE_KEYS.pinned, JSON.stringify([...state.pinnedIds]));
   closeModal();
   render();
@@ -594,35 +830,44 @@ els.deleteAppBtn.addEventListener('click', () => {
 els.appForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const id = els.editingAppId.value;
+  const key = normalizeId(id);
   const isCustom = els.editingIsCustom.value === 'true';
   const payload = {
     name: els.fieldName.value.trim(),
-    url: els.fieldUrl.value.trim(),
+    subtitle: els.fieldSubtitle.value.trim(),
+    url: normalizeUrlInput(els.fieldUrl.value),
     description: els.fieldDesc.value.trim(),
     category: els.fieldCategory.value,
     emoji: els.fieldEmoji.value.trim() || '🚀',
-    repo: els.fieldRepo.value.trim(),
+    repo: normalizeUrlInput(els.fieldRepo.value),
   };
+
+  if (!payload.name || !payload.url) {
+    showToast('앱 이름과 주소를 입력해 주세요.');
+    return;
+  }
 
   if (id) {
     if (!isCustom) {
-      state.overrides[id] = payload;
+      state.overrides[key] = payload;
       localStorage.setItem(STORAGE_KEYS.overrides, JSON.stringify(state.overrides));
     } else {
-      state.customApps = state.customApps.map((a) => (a.id === id ? { ...a, ...payload } : a));
+      state.customApps = state.customApps.map((a) =>
+        normalizeId(a.id) === key ? { ...a, ...payload } : a
+      );
       localStorage.setItem(STORAGE_KEYS.customApps, JSON.stringify(state.customApps));
     }
-    showToast('바로가기 정보를 수정했습니다.');
+    showToast('수정 완료! 다른 기기에도 반영하려면 상단 [GitHub 저장]을 눌러주세요.');
   } else {
     const newApp = {
       id: `custom-${Date.now()}`,
       ...payload,
       accent: ACCENT_PALETTE[state.customApps.length % ACCENT_PALETTE.length],
-      tags: ['사용자추가'],
+      tags: ['직접추가'],
     };
     state.customApps.push(newApp);
     localStorage.setItem(STORAGE_KEYS.customApps, JSON.stringify(state.customApps));
-    showToast('새 바로가기를 추가했습니다.');
+    showToast('추가 완료! 영구 저장하려면 상단 [GitHub 저장]을 눌러주세요.');
   }
 
   closeModal();
@@ -630,8 +875,9 @@ els.appForm.addEventListener('submit', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !els.modal.classList.contains('hidden')) {
-    closeModal();
+  if (e.key === 'Escape') {
+    if (!els.modal.classList.contains('hidden')) closeModal();
+    if (!els.persistModal.classList.contains('hidden')) closePersistModal();
     return;
   }
   if (
@@ -647,7 +893,7 @@ window.addEventListener('keydown', (e) => {
 // Init
 applyTheme(localStorage.getItem(STORAGE_KEYS.theme) === 'dark' ? 'dark' : 'light');
 
-fetch('./apps.json')
+fetch(`./apps.json?t=${Date.now()}`)
   .then((res) => (res.ok ? res.json() : null))
   .then((data) => {
     if (Array.isArray(data) && data.length > 0) {

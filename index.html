@@ -52,6 +52,16 @@
             <span>새 탭</span>
           </label>
 
+          <button type="button" class="btn" id="persistBtn" title="수정·추가한 바로가기를 GitHub apps.json에 영구 저장하거나 백업합니다">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+            <span>GitHub 저장</span>
+            <span class="unsaved-dot hidden" id="unsavedDot" title="GitHub에 아직 반영되지 않은 로컬 수정사항이 있습니다"></span>
+          </button>
+
           <button type="button" class="btn btn-primary" id="addAppBtn">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 5v14"></path>
@@ -96,7 +106,7 @@
           <button type="button" class="link-btn hidden" id="restoreHiddenBtn">숨긴 앱 복원</button>
         </div>
         <div class="footer-right">
-          <span>새 저장소에 GitHub Pages를 켜면 자동으로 카드가 추가됩니다</span>
+          <span>수정·추가 후 상단 <strong>GitHub 저장</strong>을 누르면 모든 기기에 영구 반영됩니다</span>
         </div>
       </footer>
     </div>
@@ -124,13 +134,18 @@
           </label>
 
           <label class="field">
-            <span>바로가기 주소 (URL) *</span>
-            <input type="url" id="fieldUrl" required placeholder="https://ranyrany.github.io/my-app/" />
+            <span>부제목 (짧은 한 줄 요약)</span>
+            <input type="text" id="fieldSubtitle" placeholder="예: 이미지 & PDF 텍스트 추출·번역" />
           </label>
 
           <label class="field">
-            <span>짧은 설명</span>
-            <input type="text" id="fieldDesc" placeholder="어떤 기능을 하는 앱인지 한 줄로 입력" />
+            <span>바로가기 주소 (URL) *</span>
+            <input type="text" id="fieldUrl" required placeholder="https://ranyrany.github.io/my-app/" />
+          </label>
+
+          <label class="field">
+            <span>상세 설명</span>
+            <input type="text" id="fieldDesc" placeholder="어떤 기능을 하는 앱인지 설명을 입력" />
           </label>
 
           <div class="field-row">
@@ -140,7 +155,7 @@
                 <option value="문서·PDF">문서·PDF</option>
                 <option value="이미지">이미지</option>
                 <option value="유틸리티">유틸리티</option>
-                <option value="자동감지">자동감지</option>
+                <option value="외부도구">외부도구</option>
                 <option value="기타">기타</option>
               </select>
             </label>
@@ -153,7 +168,7 @@
 
           <label class="field">
             <span>GitHub 저장소 주소 (선택)</span>
-            <input type="url" id="fieldRepo" placeholder="https://github.com/ranyrany/..." />
+            <input type="text" id="fieldRepo" placeholder="https://github.com/ranyrany/..." />
           </label>
 
           <div class="modal-footer">
@@ -164,6 +179,70 @@
             </div>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- GitHub Permanent Save & Backup Modal -->
+    <div class="modal-backdrop hidden" id="persistModal" role="dialog" aria-modal="true" aria-labelledby="persistModalTitle">
+      <div class="modal-card modal-wide">
+        <div class="modal-header">
+          <h2 id="persistModalTitle">GitHub 영구 저장 · 백업</h2>
+          <button type="button" class="icon-btn" id="closePersistModalBtn" aria-label="닫기">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="persist-section">
+          <h3>방법 1. GitHub 토큰으로 1클릭 자동 커밋 (가장 편함)</h3>
+          <p class="persist-desc">
+            GitHub Personal Access Token(<code>ranyrany.github.io</code> 저장소 <strong>Contents: Read &amp; Write</strong> 권한)을 한 번만 입력해 두면, 버튼 하나로 <code>apps.json</code>이 영구 저장되어 PC·모바일 어디서든 똑같이 유지됩니다.
+          </p>
+          <div class="token-row">
+            <input type="password" id="ghTokenInput" placeholder="github_pat_... 또는 ghp_..." autocomplete="off" />
+            <button type="button" class="btn btn-primary" id="pushGithubBtn">GitHub에 바로 저장</button>
+          </div>
+          <div class="token-meta">
+            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">
+              토큰 발급 페이지 열기 ↗
+            </a>
+            <button type="button" class="link-btn hidden" id="clearTokenBtn">저장된 토큰 지우기</button>
+          </div>
+        </div>
+
+        <div class="persist-divider"></div>
+
+        <div class="persist-section">
+          <h3>방법 2. 토큰 없이 복사해서 붙여넣기</h3>
+          <p class="persist-desc">
+            아래 버튼으로 최신 <code>apps.json</code> 내용을 복사한 뒤 GitHub 편집 화면에 붙여넣고 <strong>Commit changes</strong>를 누르면 모든 기기에 영구 반영됩니다.
+          </p>
+          <div class="persist-actions">
+            <button type="button" class="btn" id="copyAppsJsonBtn">apps.json 내용 복사</button>
+            <a
+              class="btn"
+              href="https://github.com/ranyrany/ranyrany.github.io/edit/main/apps.json"
+              target="_blank"
+              rel="noreferrer"
+              style="text-decoration: none;"
+            >
+              GitHub 편집 화면 열기 ↗
+            </a>
+          </div>
+        </div>
+
+        <div class="persist-divider"></div>
+
+        <div class="persist-section">
+          <h3>방법 3. 파일 백업 / 복원</h3>
+          <div class="persist-actions">
+            <button type="button" class="btn" id="exportJsonBtn">백업 파일 다운로드 (.json)</button>
+            <button type="button" class="btn" id="importJsonBtn">백업 파일 불러오기</button>
+            <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
+          </div>
+        </div>
       </div>
     </div>
 
